@@ -20,11 +20,17 @@ make precommit  # build, android lint, ruff check and format check
 
 ## releases
 
-pushing a tag like `v0.1.0` runs `.github/workflows/release.yml`: it runs
-`make precommit`, builds the release apk with that version (`make release
-VERSION=0.1.0`), signs it, and publishes `booster-v0.1.0.apk` and its sha256
-as a github release. the version code is `major * 10000 + minor * 100 +
-patch`, so minor and patch stay below 100.
+run `make bump` (defaults to `LEVEL=minor`; also supports `LEVEL=patch|major`,
+`VERSION=X.Y.Z`, and `BUILD=M`) to update `versionName` and derive
+`versionCode` (`max((major * 10000 + minor * 100 + patch) * 10000, old + 10000)`)
+in `app/build.gradle.kts`, review `git diff`, run `make precommit`, then
+commit, tag `vX.Y.Z`, and push.
+
+pushing a tag like `v0.2.0` runs `.github/workflows/release.yml`: it validates
+the tag and checks `app/build.gradle.kts` `versionName == tag`, runs
+`make precommit`, builds and signs the release apk (`make release`), verifies
+its manifest `versionName` and release signing certificate, and publishes
+`booster-v0.2.0.apk` and `SHA256SUMS` as a github release.
 
 signing needs four repository secrets: `BOOSTER_KEYSTORE_BASE64` (the
 keystore file, `base64 -w0 release.jks`), `BOOSTER_KEYSTORE_PASSWORD`,

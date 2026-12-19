@@ -23,13 +23,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-private const val PEN = "✎"
+private const val PEN = "\u270e"
 private const val FOLDER_DRAWABLE = "folder"
 
 // --- edit sheet: one sheet for apps and folders. tapping the icon opens the icon picker. ---
 
 fun LauncherActivity.openEdit(item: Item) {
-    val folder = (item as? Folder)?.let { layout.findFolder(it.id) }
+    val folder = layout.folderOf(item)?.let { layout.findFolder(it.id) }
     val key = (item as? AppItem)?.key
     if (folder == null && (key == null || apps[key] == null)) return
     val original = key?.let { apps[it]?.label }

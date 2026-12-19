@@ -10,6 +10,7 @@
     <string name="new_folder">new folder</string>
     <string name="add_home">add to home</string>
     <string name="add_dock">add to dock</string>
+    <string name="add_drawer">add to drawer</string>
     <string name="remove_home">remove from home</string>
     <string name="remove_dock">remove from dock</string>
     <string name="remove_from_folder">remove from folder</string>

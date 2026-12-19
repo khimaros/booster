@@ -43,6 +43,13 @@ class Icons(private val ctx: Context) {
 
     fun invalidate() = cache.evictAll()
 
+    fun shutdown() = executor.shutdown()
+
+    // parses the active pack's appfilter in parallel with app discovery during cold start
+    fun warmUp(pkg: String) {
+        if (!executor.isShutdown) executor.execute { pack(pkg)?.mapping }
+    }
+
     @Synchronized
     fun forgetPack(pkg: String) {
         packs.remove(pkg)
@@ -52,7 +59,7 @@ class Icons(private val ctx: Context) {
     private fun global(): IconPack? = globalPack?.let(::pack)
 
     fun base(app: AppInfo): Drawable =
-        global()?.let { p -> p.match(app.key)?.let(p::drawable) }
+        global()?.matchDrawable(app.key)
             ?: app.info?.getIcon(density)
             ?: shortcutIcon(ctx, app.shortcut!!, density)
 
@@ -78,6 +85,7 @@ class Icons(private val ctx: Context) {
             deliver(it.newDrawable())
             return
         }
+        if (executor.isShutdown) return
         executor.execute {
             val drawable = try {
                 resolve()

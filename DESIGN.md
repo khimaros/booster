@@ -8,7 +8,7 @@ kotlin standard library.
 ```
 LauncherActivity     lifecycle, state, rendering, actions, drag and drop
   HomeView           Pager of CellGrid pages, PageLine, dock, drop targets
-  DrawerView         GridView + bottom search field
+  DrawerView         GridView, folder stacks, bottom search field
   Overlays           stack of modal layers: menu, bottom sheet, folder card
 Sheets.kt            edit sheet, icon picker sheet, settings sheet
 CellView             one cell, drawn directly: icon, label, badge, highlight
@@ -24,7 +24,8 @@ Scale.kt, Palette.kt golden ratio scale, dynamic colors
 ## state
 
 `Layout` is the whole persisted state: pages of slots, dock slots, drawer
-folders, hidden apps, per-app overrides (label, icon), and settings. it is
+folders, drawer order, hidden apps, per-app overrides (label, icon), and
+settings. it is
 immutable. every user action is a pure function `Layout -> Layout` in
 `Model.kt`; `LauncherActivity.commit` swaps it in, re-renders, and writes the
 json on a worker thread with `AtomicFile`.
@@ -60,13 +61,21 @@ pinned shortcuts: the system owns which shortcuts are pinned to the default
 launcher. `PinActivity` handles `CONFIRM_PIN_SHORTCUT`, shows a sheet over the
 requesting app and calls `PinItemRequest.accept()`; it never touches the
 layout, which may live in an activity that is not running. instead
-`LauncherApps.Callback.onShortcutsChanged`, and every load, reconciles:
-a pinned shortcut the layout does not know yet goes to the first free home
-slot (`placeShortcuts`), and `commit` unpins any that left the layout, or
-they would return as new. a shortcut is an `AppItem` keyed
-`package/shortcut:id` and an `AppInfo` with `shortcut` set, so folders,
-overrides, the edit sheet and uninstall pruning need no special cases. only
-`appList` (the drawer) leaves them out.
+`LauncherApps.Callback.onShortcutsChanged`, and every load, reloads them into
+`appList` and `apps` alongside launchable activities, so they appear in the
+drawer right away and can be added to home, the dock, or folders like any app.
+a shortcut is an `AppItem` keyed `package/shortcut:id` and an `AppInfo` with
+`shortcut` set, so folders, overrides, search, stacks and the edit sheet need
+no special cases. removing one from home, the dock or a folder leaves it in the
+drawer; only `uninstall` calls `pinShortcuts` to unpin it from the system and
+prunes it from the layout.
+
+reconciliation: `Layout.reconcile` runs on startup, package and shortcut
+callbacks (except mid-upgrade `replacing` events), and imports. if a referenced
+non-shortcut key is gone but its package still has one launchable activity not
+already in the layout, `Layout.remap` migrates slots, folders, order, hidden
+and overrides to the new key; everything else missing from `apps` is pruned
+(shortcuts are kept untouched whenever booster lacks shortcut host permission).
 
 the default layout is an ordinary export at `app/src/main/assets/defaults.json`,
 read by "import defaults" and pruned of apps the device lacks. debug builds use
@@ -138,7 +147,7 @@ fixed fallback. the background is black unless the wallpaper option is on.
 - a drag in the drawer stays in the drawer, unless it started from search
   results. the `GridView` holds one drag listener, because cells it recycles
   during a scroll would miss the drag's start. `DrawerView.dropAt` turns a
-  point into an entry and a `Drop`. the rest follows the shared rules below.
+  point into an entry and a `Drop`. the rest follows the shared rules above.
   `zoneHome` covers the search bar during the drag; entering it closes the
   drawer, so the rest of the drag lands on home cells, which had the drag
   from its start because `startDrag` always shows the home drop targets.

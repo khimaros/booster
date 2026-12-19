@@ -5,47 +5,129 @@ name: release
 
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MISE_AUTO_INSTALL: "0"
 
 jobs:
-  release:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: validate tag format
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag $GITHUB_REF_NAME does not match vX.Y.Z" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: verify manifest version matches tag
+        run: |
+          tag_ver="${GITHUB_REF_NAME#v}"
+          manifest_ver="$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/{print $2; exit}' app/build.gradle.kts)"
+          if [ "$manifest_ver" != "$tag_ver" ]; then
+            echo "app/build.gradle.kts versionName ($manifest_ver) does not match tag ($tag_ver)" >&2
+            exit 1
+          fi
+
+  build:
+    needs: check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: java android-sdk ruff
 
       - name: install android platform and build tools
         run: |
           yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.BOOSTER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BOOSTER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BOOSTER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BOOSTER_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "missing secret BOOSTER_KEYSTORE_BASE64; refusing to publish an unsigned apk" >&2
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "missing release signing secret; refusing to publish an unsigned apk" >&2
             exit 1
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
 
-      - name: build
+      - name: build and verify signed apk
         env:
           BOOSTER_KEYSTORE: ${{ runner.temp }}/release.jks
           BOOSTER_KEYSTORE_PASSWORD: ${{ secrets.BOOSTER_KEYSTORE_PASSWORD }}
           BOOSTER_KEY_ALIAS: ${{ secrets.BOOSTER_KEY_ALIAS }}
           BOOSTER_KEY_PASSWORD: ${{ secrets.BOOSTER_KEY_PASSWORD }}
-        run: make precommit release VERSION="${GITHUB_REF_NAME#v}"
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          make precommit release
+          tools="$(mise where android-sdk)/build-tools/36.0.0"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          if ! "$tools/aapt2" dump badging "$apk" | grep -q "versionName='$ver'"; then
+            echo "apk manifest versionName does not match tag $ver" >&2
+            exit 1
+          fi
+          certs="$("$tools/apksigner" verify --print-certs "$apk")"
+          if printf '%s\n' "$certs" | grep -q "CN=Android Debug"; then
+            echo "refusing to publish debug-signed apk" >&2
+            exit 1
+          fi
+          printf '%s\n' "$certs" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          mkdir -p dist
+          cp "$apk" "dist/booster-${GITHUB_REF_NAME}.apk"
 
-      - name: publish
+      - name: remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: booster-apk
+          path: dist/booster-*.apk
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: booster-apk
+          path: dist
+
+      - name: write checksums
+        working-directory: dist
+        run: LC_ALL=C sha256sum booster-*.apk > SHA256SUMS
+
+      - name: publish github release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          apk="booster-$GITHUB_REF_NAME.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          sha256sum "$apk" > "$apk.sha256"
-          gh release create "$GITHUB_REF_NAME" "$apk" "$apk.sha256" --title "$GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; refusing to overwrite signed apk" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes

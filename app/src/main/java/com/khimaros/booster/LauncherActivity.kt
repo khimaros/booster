@@ -78,16 +78,16 @@ class LauncherActivity : Activity() {
     private val launcherApps by lazy { getSystemService(LauncherApps::class.java) }
     private val power by lazy { getSystemService(PowerManager::class.java) }
 
-    // a pin accepted in PinActivity reaches the layout through onShortcutsChanged, which needs no running ui
+    // a pin accepted in PinActivity reaches the drawer through onShortcutsChanged, which needs no running ui
     private val packageCallback = object : LauncherApps.Callback() {
         override fun onShortcutsChanged(pkg: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
-            if (shortcuts.any { it.isPinned } || apps.values.any { it.shortcut?.`package` == pkg }) reloadApps()
+            if (shortcuts.any { it.isPinned } || apps.values.any { it.shortcut?.`package` == pkg }) reloadApps(changed = pkg)
         }
         override fun onPackageRemoved(pkg: String, user: UserHandle) = reloadApps(removed = pkg)
         override fun onPackageAdded(pkg: String, user: UserHandle) = reloadApps(changed = pkg)
         override fun onPackageChanged(pkg: String, user: UserHandle) = reloadApps(changed = pkg)
-        override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
-        override fun onPackagesUnavailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps()
+        override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps(prune = !replacing)
+        override fun onPackagesUnavailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) = reloadApps(prune = !replacing)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,15 +111,18 @@ class LauncherActivity : Activity() {
         launcherApps.registerCallback(packageCallback, main)
         worker.execute {
             val saved = store.load()
+            saved?.settings?.iconPack?.let(icons::warmUp)
             val list = loadApps(this)
-            val pinned = loadShortcuts(this)
+            val canSeeShortcuts = launcherApps.hasShortcutHostPermission()
+            val pinned = if (canSeeShortcuts) loadShortcuts(this) else emptyList()
             val found = findIconPacks(this)
             val initial = saved ?: newLayout(defaultDockKeys(this, list))
+            val next = reconcileLayout(initial, list, (list + pinned).map { it.key }.toSet(), canSeeShortcuts)
             main.post {
+                if (isDestroyed) return@post
                 setApps(list, pinned, found)
                 loaded = true
-                commit(initial, persist = saved == null)
-                placeShortcuts()
+                commit(next, persist = saved == null || next != initial)
                 home.post(::fitRows)
             }
         }
@@ -127,6 +130,7 @@ class LauncherActivity : Activity() {
 
     override fun onDestroy() {
         launcherApps.unregisterCallback(packageCallback)
+        icons.shutdown()
         worker.shutdown()
         super.onDestroy()
     }
@@ -190,66 +194,60 @@ class LauncherActivity : Activity() {
         }
         home.setInsets(top, nav)
         drawer.setInsets(top, max(nav, ime), nav)
-        overlays.setInsets(nav, ime)
+        overlays.setInsets(top, nav, ime)
         return insets
     }
 
     // --- state ---
 
     fun commit(next: Layout, persist: Boolean = true) {
-        val before = layout
-        layout = next.tidy()
-        unpin(before.allKeys() - layout.allKeys())
+        val committed = next.tidy()
+        layout = committed
         render()
-        if (persist) {
-            val text = Store.encode(layout)
-            worker.execute { store.save(text) }
+        if (persist && !worker.isShutdown) {
+            worker.execute { store.save(Store.encode(committed)) }
         }
     }
 
     private fun setApps(list: List<AppInfo>, pinned: List<AppInfo>, found: List<PackInfo>) {
-        appList = list
-        apps = (list + pinned).associateBy { it.key }
+        appList = list + pinned
+        apps = appList.associateBy { it.key }
         packs = found
         icons.installed = found.map { it.pkg }
     }
 
-    private fun reloadApps(removed: String? = null, changed: String? = null) {
+    private fun reconcileLayout(
+        target: Layout,
+        launchable: List<AppInfo>,
+        liveKeys: Set<String>,
+        canSeeShortcuts: Boolean,
+        removed: String? = null,
+    ): Layout {
+        if (launchable.isEmpty()) return target
+        return target.reconcile(
+            liveActivities = launchable.map { it.pkg to it.key },
+            liveKeys = liveKeys,
+            keep = { !canSeeShortcuts && isShortcutKey(it) && it.substringBefore('/') != removed },
+        )
+    }
+
+    private fun reconciled(target: Layout, canSeeShortcuts: Boolean = launcherApps.hasShortcutHostPermission(), removed: String? = null) =
+        reconcileLayout(target, appList.filter { it.info != null }, apps.keys, canSeeShortcuts, removed)
+
+    private fun reloadApps(removed: String? = null, changed: String? = null, prune: Boolean = true) {
+        if (worker.isShutdown) return
         worker.execute {
             val list = loadApps(this)
-            val pinned = loadShortcuts(this)
+            val canSeeShortcuts = launcherApps.hasShortcutHostPermission()
+            val pinned = if (canSeeShortcuts) loadShortcuts(this) else emptyList()
             val found = findIconPacks(this)
             main.post {
+                if (isDestroyed) return@post
                 setApps(list, pinned, found)
                 (removed ?: changed)?.let(icons::forgetPack)
                 if (!loaded) return@post
-                if (removed != null) commit(layout.prune { it.startsWith("$removed/") }) else render()
-                placeShortcuts()
-            }
-        }
-    }
-
-    // the system holds what is pinned: anything the layout has not seen yet was just added
-    private fun placeShortcuts() {
-        val known = layout.allKeys()
-        val fresh = apps.values.filter { it.shortcut != null && it.key !in known }
-        if (fresh.isNotEmpty()) commit(fresh.fold(layout) { next, app -> next.placeOnHome(AppItem(app.key)) })
-    }
-
-    // shortcuts that left the layout must leave the system too, or they would come back as new
-    private fun unpin(gone: Set<String>) {
-        val leaving = gone.mapNotNull { apps[it]?.shortcut }
-        if (leaving.isEmpty()) return
-        apps = apps - gone
-        val kept = apps.values.mapNotNull { it.shortcut }
-        leaving.map { it.`package` }.distinct().forEach { pkg ->
-            val ids = kept.filter { it.`package` == pkg }.map { it.id }
-            worker.execute {
-                try {
-                    pinShortcuts(this, pkg, ids)
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "unpin in $pkg failed", e)
-                }
+                val next = if (prune) reconciled(layout, canSeeShortcuts, removed) else layout
+                if (next != layout) commit(next) else render()
             }
         }
     }
@@ -452,7 +450,7 @@ class LauncherActivity : Activity() {
     // with "hide apps on home", the drawer and its folders leave out what is already on home or the dock
     private fun hiddenAsPlaced(key: String) = layout.settings.hidePlaced && key in layout.placedKeys()
 
-    private fun drawerFolderApps(folder: Folder) = folder.apps.filterNot(::hiddenAsPlaced)
+    private fun drawerFolderApps(folder: Folder) = folder.apps.filter { it in apps && !hiddenAsPlaced(it) }
 
     private inner class DrawerAdapter : BaseAdapter() {
         var entries: List<Item> = emptyList()
@@ -495,12 +493,28 @@ class LauncherActivity : Activity() {
     }
 
     private fun uninstall(key: String) {
-        val pkg = apps[key]?.pkg ?: return
+        val app = apps[key] ?: return
+        if (app.shortcut != null) return unpinShortcut(app.shortcut, key)
         try {
-            startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", pkg, null)))
+            startActivity(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.pkg, null)))
         } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "uninstall $pkg failed", e)
+            Log.w(TAG, "uninstall ${app.pkg} failed", e)
         }
+    }
+
+    private fun unpinShortcut(shortcut: ShortcutInfo, key: String) {
+        val pkg = shortcut.`package`
+        appList = appList.filter { it.key != key }
+        apps = apps - key
+        val ids = apps.values.mapNotNull { it.shortcut }.filter { it.`package` == pkg }.map { it.id }
+        worker.execute {
+            try {
+                pinShortcuts(this, pkg, ids)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "unpin in $pkg failed", e)
+            }
+        }
+        commit(layout.prune { it == key })
     }
 
     private fun remove(slot: Slot) = commit(layout.remove(slot))
@@ -513,7 +527,7 @@ class LauncherActivity : Activity() {
     }
 
     private fun fillCard(grid: CellGrid, folder: Folder) {
-        val keys = if (layout.isDrawerFolder(folder.id)) drawerFolderApps(folder) else folder.apps
+        val keys = if (layout.isDrawerFolder(folder.id)) drawerFolderApps(folder) else folder.apps.filter { it in apps }
         grid.cols = CellGrid.columnsFor(keys.size)
         ensureCells(grid, keys.size) { null }
         keys.forEachIndexed { i, key ->
@@ -533,7 +547,8 @@ class LauncherActivity : Activity() {
             return
         }
         val folder = layout.findFolder(id)
-        if (folder == null) overlays.dismiss(card) else fillCard(grid, folder)
+        val keys = folder?.let { if (layout.isDrawerFolder(it.id)) drawerFolderApps(it) else it.apps.filter { k -> k in apps } }
+        if (folder == null || keys.isNullOrEmpty()) overlays.dismiss(card) else fillCard(grid, folder)
     }
 
     // within an open folder the usual rules apply: on an app swaps, beside one moves there
@@ -572,7 +587,7 @@ class LauncherActivity : Activity() {
         val info = MenuEntry(getString(R.string.app_info)) { appInfo(key) }
         val uninstall = MenuEntry(getString(R.string.uninstall), danger = true) { uninstall(key) }
         val toFolder = MenuEntry(getString(R.string.add_to_folder)) { folderChooser(key, slot) }
-        val entries = when (slot) {
+        return when (slot) {
             is HomeSlot -> listOf(edit, MenuEntry(getString(R.string.remove_home)) { remove(slot) }, info, toFolder, uninstall)
             is DockSlot -> listOf(edit, MenuEntry(getString(R.string.remove_dock)) { remove(slot) }, info, toFolder, uninstall)
             is FolderSlot -> {
@@ -589,7 +604,6 @@ class LauncherActivity : Activity() {
                 uninstall,
             )
         }
-        return if (apps[key]?.shortcut != null) entries - uninstall else entries
     }
 
     // a drawer folder can also be placed on home or the dock, as a link to itself
@@ -817,7 +831,7 @@ class LauncherActivity : Activity() {
         }
         val pack = defaults.settings.iconPack?.takeIf { wanted -> packs.any { it.pkg == wanted } } ?: packs.firstOrNull()?.pkg
         overlays.clear()
-        commit(defaults.prune { it !in apps }.withSettings { it.copy(iconPack = pack) })
+        commit(reconciled(defaults).withSettings { it.copy(iconPack = pack) })
         home.post(::fitRows)
     }
 
@@ -833,7 +847,7 @@ class LauncherActivity : Activity() {
                 REQUEST_IMPORT -> {
                     val text = contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }
                     val imported = text?.let(Store::decode)
-                    if (imported != null) commit(imported) else Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
+                    if (imported != null) commit(reconciled(imported)) else Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         } catch (e: java.io.IOException) {

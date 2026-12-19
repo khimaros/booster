@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.khimaros.booster.testpack"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.khimaros.booster.testpack"

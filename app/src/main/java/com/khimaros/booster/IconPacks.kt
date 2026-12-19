@@ -2,7 +2,6 @@ package com.khimaros.booster
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import android.util.Log
@@ -27,7 +26,7 @@ data class PackInfo(val pkg: String, val label: String)
 
 fun findIconPacks(ctx: Context): List<PackInfo> {
     val pm = ctx.packageManager
-    return PACK_ACTIONS.flatMap { action -> pm.queryIntentActivities(Intent(action), PackageManager.GET_META_DATA) }
+    return PACK_ACTIONS.flatMap { action -> pm.queryIntentActivities(Intent(action), 0) }
         .map { it.activityInfo.applicationInfo }
         .distinctBy { it.packageName }
         .map { PackInfo(it.packageName, pm.getApplicationLabel(it).toString()) }
@@ -63,12 +62,14 @@ class IconPack(ctx: Context, val pkg: String) {
     // every icon the pack offers for manual picking, from drawable.xml when present
     val names: List<String> by lazy {
         val listed = buildList { parse(DRAWABLE_LIST) { p -> if (p.name == "item") p.getAttributeValue(null, "drawable")?.let(::add) } }
-        listed.ifEmpty { mapping.values.toList() }.distinct().filter { id(it) != 0 }
+        if (listed.isNotEmpty()) listed.distinct() else mapping.values.distinct().filter { id(it) != 0 }
     }
 
     val hasFolder by lazy { id(FOLDER_DRAWABLE) != 0 }
 
     fun match(key: String): String? = mapping[key]?.takeIf { id(it) != 0 }
+
+    fun matchDrawable(key: String): Drawable? = mapping[key]?.let(::drawable)
 
     fun drawable(name: String): Drawable? = id(name).takeIf { it != 0 }?.let {
         try {

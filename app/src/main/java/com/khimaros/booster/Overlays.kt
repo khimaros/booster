@@ -31,6 +31,7 @@ fun Context.selectable(): android.graphics.drawable.Drawable? {
 class Overlays(private val root: FrameLayout, private val scale: Scale, private val palette: Palette) {
     private val ctx = root.context
     private val stack = ArrayList<View>()
+    private var topInset = 0
     private var navInset = 0
     private var imeInset = 0
 
@@ -54,14 +55,15 @@ class Overlays(private val root: FrameLayout, private val scale: Scale, private 
         while (pop()) continue
     }
 
-    fun setInsets(nav: Int, ime: Int) {
+    fun setInsets(top: Int, nav: Int, ime: Int) {
+        topInset = top
         navInset = nav
         imeInset = ime
         stack.forEach(::applyInsets)
     }
 
     private fun applyInsets(layer: View) {
-        layer.setPadding(0, 0, 0, max(0, imeInset - navInset))
+        layer.setPadding(0, topInset, 0, max(0, imeInset - navInset))
         layer.findViewById<View>(R.id.sheet)?.let { it.setPadding(it.paddingLeft, it.paddingTop, it.paddingRight, scale.gutter + navInset) }
     }
 
@@ -112,7 +114,7 @@ class Overlays(private val root: FrameLayout, private val scale: Scale, private 
             )
         }
         val w = scale.menuWidth
-        val h = minOf(entries.size * scale.row, root.height - 2 * scale.cell - navInset)
+        val h = minOf(entries.size * scale.row, root.height - topInset - 2 * scale.cell - navInset)
         val lp = FrameLayout.LayoutParams(w, h)
         if (anchor == null) {
             lp.gravity = Gravity.CENTER
@@ -120,10 +122,10 @@ class Overlays(private val root: FrameLayout, private val scale: Scale, private 
             val a = IntArray(2).also(anchor::getLocationInWindow)
             val r = IntArray(2).also(root::getLocationInWindow)
             val x = a[0] - r[0] + anchor.width / 2 - w / 2
-            val above = a[1] - r[1] - h
-            val y = if (above >= scale.cell) above else a[1] - r[1] + anchor.height
+            val above = a[1] - r[1] - topInset - h
+            val y = if (above >= scale.cell) above else a[1] - r[1] - topInset + anchor.height
             lp.leftMargin = x.coerceIn(scale.gutter, max(scale.gutter, root.width - w - scale.gutter))
-            lp.topMargin = y.coerceIn(scale.gutter, max(scale.gutter, root.height - h - scale.gutter - navInset))
+            lp.topMargin = y.coerceIn(scale.gutter, max(scale.gutter, root.height - topInset - h - scale.gutter - navInset))
         }
         layer.addView(panel, lp)
         push(layer)

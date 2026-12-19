@@ -4,14 +4,18 @@ TESTPACK_APK := testpack/build/outputs/apk/debug/testpack-debug.apk
 TESTPIN_APK := testpin/build/outputs/apk/debug/testpin-debug.apk
 E2E := e2e
 
-.PHONY: build release release-setup test-e2e screenshots precommit lint format clean
+.PHONY: build release bump release-setup test test-e2e screenshots precommit lint format clean clean-intermediates
 
 build:
 	$(GRADLE) :app:assembleDebug :testpack:assembleDebug :testpin:assembleDebug
 
-# VERSION=1.2.3 sets the app version (the tag workflow passes it); BOOSTER_KEYSTORE and friends sign it
+# builds the release apk from app/build.gradle.kts version; BOOSTER_KEYSTORE and friends sign it
 release:
-	$(GRADLE) :app:assembleRelease $(if $(VERSION),-Pbooster.version=$(VERSION))
+	$(GRADLE) :app:assembleRelease
+
+# file-only version bump (defaults to LEVEL=minor; supports LEVEL=patch|minor|major, VERSION=X.Y.Z, BUILD=M)
+bump:
+	python3 scripts/bump.py $(if $(LEVEL),--level $(LEVEL)) $(if $(VERSION),--version $(VERSION)) $(if $(BUILD),--build $(BUILD))
 
 # boots (or reuses) this project's own emulator, installs both apks and runs the python suite
 test-e2e: build
@@ -27,13 +31,23 @@ screenshots: build
 
 lint:
 	$(GRADLE) :app:lintDebug
-	ruff check $(E2E)
-	ruff format --check $(E2E)
+	ruff check $(E2E) scripts
+	ruff format --check $(E2E) scripts
 
-precommit: build lint
+test:
+	python3 -m unittest scripts/test_release_workflow.py
+
+precommit: build lint test
 
 format:
-	ruff format $(E2E)
+	ruff format $(E2E) scripts
+
+clean-intermediates:
+	rm -rf .gradle .kotlin .ruff_cache e2e/__pycache__ scripts/__pycache__ \
+		app/build/intermediates app/build/tmp app/build/generated app/build/kotlin app/build/reports \
+		testpack/build/intermediates testpack/build/tmp testpack/build/generated \
+		testpin/build/intermediates testpin/build/tmp testpin/build/generated
 
 clean:
 	$(GRADLE) clean
+	rm -rf dist .gradle .kotlin .ruff_cache e2e/__pycache__ scripts/__pycache__

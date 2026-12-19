@@ -4,8 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import android.text.TextUtils
@@ -77,6 +80,9 @@ class CellView(ctx: Context, private val scale: Scale, palette: Palette) : View(
         strokeWidth = scale.stroke
     }
     private val rect = RectF()
+    private val maskRect = RectF()
+    private val maskPath = Path()
+    private val maskMatrix = Matrix()
 
     fun clear() {
         item = null
@@ -113,11 +119,20 @@ class CellView(ctx: Context, private val scale: Scale, palette: Palette) : View(
             canvas.drawLine(x, top.toFloat(), x, (top + size).toFloat(), markerStroke)
         }
         if (highlighted || marker == Drop.ONTO) {
-            // never wider than the space around the icon, so the cell bounds do not clip it
-            val pad = minOf(scale.tight, top, left).toFloat()
+            // never wider than the space around the icon (leaving room for half the stroke), so cell bounds do not clip it
+            val pad = minOf(scale.tight.toFloat(), top - scale.stroke / 2f, left - scale.stroke / 2f).coerceAtLeast(0f)
             rect.set(left - pad, top - pad, left + size + pad, top + size + pad)
-            canvas.drawRoundRect(rect, scale.p(3), scale.p(3), ringFill)
-            canvas.drawRoundRect(rect, scale.p(3), scale.p(3), ringStroke)
+            val adaptive = icon as? AdaptiveIconDrawable
+            if (adaptive != null) {
+                adaptive.iconMask.computeBounds(maskRect, true)
+                maskMatrix.setRectToRect(maskRect, rect, Matrix.ScaleToFit.FILL)
+                adaptive.iconMask.transform(maskMatrix, maskPath)
+                canvas.drawPath(maskPath, ringFill)
+                canvas.drawPath(maskPath, ringStroke)
+            } else {
+                canvas.drawRoundRect(rect, scale.p(1), scale.p(1), ringFill)
+                canvas.drawRoundRect(rect, scale.p(1), scale.p(1), ringStroke)
+            }
         }
         icon?.run {
             setBounds(left, top, left + size, top + size)

@@ -103,12 +103,18 @@ booster is a simple, lightweight, performant android home screen launcher.
   renaming to a name already in use on that side is refused.
 - dragging an app out of a drawer folder onto home or the dock places a
   shortcut and keeps it in the folder; home and dock folders give it up.
-- other apps can add shortcuts to home (a browser's "add to home"). booster
-  asks first with a bottom sheet over the requesting app; the shortcut then
-  takes the first free home slot. a shortcut pinned without an icon shows the
-  icon of the app that pinned it. shortcuts move, rename, change icon and join
-  folders like apps, have no uninstall entry, and removing one unpins it. they
+- other apps can add shortcuts (a browser's "add to home" / PWA). booster asks
+  first with a bottom sheet over the requesting app; accepting adds the
+  shortcut to the drawer, from which it can be added to home, the dock, or a
+  folder like any app. a shortcut pinned without an icon shows the icon of the
+  app that pinned it. shortcuts move, rename, change icon, hide and join
+  folders like apps; removing one from home, the dock, or a folder leaves it in
+  the drawer, and "uninstall" unpins it and removes it everywhere. they also
   leave with their app.
+- apps that are uninstalled, disabled, or no longer launchable are pruned from
+  home, the dock, and folders rather than leaving blank entries. when an
+  installed app renames its sole launcher activity, its placement, folders and
+  overrides follow it.
 - a drawer folder can be added to home or the dock from its long-press menu
   or by dragging it there. it is the same folder there (a link), not a copy: edits show everywhere,
   removing it from home only removes the link, dissolving it removes its links.

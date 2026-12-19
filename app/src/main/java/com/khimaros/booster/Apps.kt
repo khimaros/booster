@@ -24,6 +24,8 @@ fun appKey(component: ComponentName) = "${component.packageName}/${component.cla
 
 fun shortcutKey(pkg: String, id: String) = "$pkg/$SHORTCUT_PREFIX$id"
 
+fun isShortcutKey(key: String) = key.substringAfter('/', "").startsWith(SHORTCUT_PREFIX)
+
 // intents whose default handlers fill the dock on first run, in dock order
 private val DEFAULT_DOCK_INTENTS = listOf(
     Intent(Intent.ACTION_DIAL),

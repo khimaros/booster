@@ -1,14 +1,8 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-}
-
-// release builds take their version from the git tag (-Pbooster.version=1.2.3); the code orders
-// versions numerically, two digits per minor and patch
-val boosterVersion = (findProperty("booster.version") as String?) ?: "0.1.0"
-val boosterVersionCode = boosterVersion.split(".").map(String::toInt).let { (major, minor, patch) ->
-    require(minor < 100 && patch < 100) { "version parts above 99: $boosterVersion" }
-    major * 10000 + minor * 100 + patch
 }
 
 // a release is signed only when a keystore is provided, as the tag workflow does
@@ -16,14 +10,14 @@ val keystore: String? = System.getenv("BOOSTER_KEYSTORE")
 
 android {
     namespace = "com.khimaros.booster"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.khimaros.booster"
         minSdk = 26
         targetSdk = 35
-        versionCode = boosterVersionCode
-        versionName = boosterVersion
+        versionCode = 6000000
+        versionName = "0.6.0"
     }
 
     signingConfigs {
@@ -51,10 +45,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     lint {
         abortOnError = true
         warningsAsErrors = true
@@ -68,5 +58,11 @@ android {
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }

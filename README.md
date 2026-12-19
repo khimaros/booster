@@ -12,8 +12,9 @@ lightweight android launcher where every icon and name is customizable.
 - an app drawer as one plain grid, with the search bar at the bottom. it
   sorts by name until you rearrange it by dragging. apps can be hidden from
   the grid and stay findable by search.
-- "add to home" from browsers and other apps. shortcuts behave like apps on
-  home, in the dock and in folders.
+- "add to home" from browsers and other apps installs shortcuts into the
+  drawer. from there they behave like apps: add to home, the dock or folders,
+  edit icon and name, or uninstall.
 - folders on the home grid, in the dock, and in the drawer. an open folder
   is a centered card holding a near-square grid.
 - custom icons for apps and folders from any installed icon pack
@@ -70,7 +71,9 @@ slot on its next app; a folder that runs out leaves its slot empty. swipe down
 to step back, and from the first page to close the drawer. to rearrange the
 drawer or edit its folders, turn it off first.
 
-"add to home" in another app works while booster is the default home app.
+"add to home" in another app adds the shortcut to the drawer while booster is
+the default home app; from there it can be added to home, the dock or a folder,
+or uninstalled from its long-press menu.
 
 booster also has an ordinary app icon, so you can try it from your current
 home screen before making it the default home app.
@@ -87,8 +90,9 @@ requires [mise](https://mise.jdx.dev) for the pinned toolchain
 
 ```
 mise install
-make            # debug apks: app and the test icon pack
-make release    # minified release apk (VERSION=1.2.3 to set the version)
+make            # debug apks: app and test fixtures
+make release    # minified release apk (version from app/build.gradle.kts)
+make bump       # bump versionName and versionCode (file-only, default minor)
 make screenshots # refresh docs/screenshots from the emulator
 make test-e2e   # end-to-end suite on the project's own emulator
 make precommit  # build, android lint, ruff

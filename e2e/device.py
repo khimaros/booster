@@ -271,10 +271,18 @@ def uninstall(pkg):
     adb("uninstall", pkg, check=False)
 
 
+def set_home():
+    """keeps booster the default home app so the system chooser never interrupts a test."""
+    shell(
+        "cmd", "role", "add-role-holder", "android.app.role.HOME", PACKAGE, check=False
+    )
+    shell("cmd", "package", "set-home-activity", ACTIVITY)
+
+
 def reset_launcher():
     """clears saved state and makes booster the running home screen."""
     shell("pm", "clear", PACKAGE)
-    shell("cmd", "package", "set-home-activity", ACTIVITY)
+    set_home()
     go_home()
 
 
@@ -337,6 +345,7 @@ def seed_layout(layout):
         check=True,
         capture_output=True,
     )
+    set_home()
     go_home()
 
 

@@ -2,9 +2,11 @@ package com.khimaros.booster
 
 import android.app.Activity
 import android.content.pm.LauncherApps
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -13,7 +15,7 @@ import kotlin.math.min
 
 // confirms an app's "add to home" request (a browser pinning a page) as a bottom sheet over that app.
 // a foreground service may ask too, so nothing is pinned without the user's yes. accepting tells the
-// system, whose shortcut callback then places it in the launcher.
+// system, whose shortcut callback then adds it to the launcher's drawer.
 class PinActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +30,7 @@ class PinActivity : Activity() {
         val root = FrameLayout(this)
         setContentView(root)
         val overlays = Overlays(root, scale, palette)
+        root.setOnApplyWindowInsetsListener { _, insets -> applyInsets(overlays, insets) }
 
         fun button(text: Int, color: Int, action: () -> Unit): TextView = label(scale, color, getString(text)).apply {
             foreground = selectable()
@@ -48,7 +51,7 @@ class PinActivity : Activity() {
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(button(R.string.cancel, palette.dim) {}, LinearLayout.LayoutParams(0, scale.row, 1f))
-            addView(button(R.string.add_home, palette.accent) { request.accept() }, LinearLayout.LayoutParams(0, scale.row, 1f))
+            addView(button(R.string.add_drawer, palette.accent) { request.accept() }, LinearLayout.LayoutParams(0, scale.row, 1f))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -62,6 +65,18 @@ class PinActivity : Activity() {
                 override fun onViewDetachedFromWindow(v: android.view.View) = finish()
             })
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyInsets(overlays: Overlays, insets: WindowInsets): WindowInsets {
+        val (top, nav, ime) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            Triple(bars.top, bars.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom)
+        } else {
+            Triple(insets.systemWindowInsetTop, insets.stableInsetBottom, insets.systemWindowInsetBottom)
+        }
+        overlays.setInsets(top, nav, ime)
+        return insets
     }
 
     @Deprecated("platform back handling; this launcher has no androidx dispatcher")

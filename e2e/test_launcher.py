@@ -1111,14 +1111,41 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("Clock", self.stack_cells())
 
     def test_entries_past_the_last_slot_start_where_a_slot_empties(self):
-        keys = [[f"x.y/x.y.A{i:02}", f"x.y/x.y.B{i:02}"] for i in range(40)]
-        self.seed_stacks(*keys)
+        d.shell("wm", "size", "1080x1100")
+        self.addCleanup(d.shell, "wm", "size", "reset")
+        d.reset_launcher()
+        d.find(desc="Phone", within="dock")
+        real = []
+        for entry in d.launcher_apps():
+            pkg, cls = entry.split("/", 1)
+            if pkg == d.PACKAGE:
+                continue
+            real.append(f"{pkg}/{pkg + cls if cls.startswith('.') else cls}")
+        real = list(dict.fromkeys(real))
+        folder_keys = [real[0:2], real[2:4]] + [[k] for k in real[4:]]
+        layout = d.wait_layout(lambda l: any(l["dock"]))
+        layout["settings"]["stack_folders"] = True
+        layout["drawer_folders"] = [
+            {"folder": f"f{i}", "name": f"Zone{i:02}", "icon": None, "apps": keys}
+            for i, keys in enumerate(folder_keys)
+        ]
+        layout["drawer_order"] = [f"f{i}" for i in range(len(folder_keys))]
+        layout["overrides"] = {
+            k: {"label": f"S{i:02}", "icon": None} for i, k in enumerate(real)
+        }
+        layout["next_id"] = 100
+        d.seed_layout(layout)
+        d.find(rid="dock")
         self.open_drawer()
-        seen = set()
+        first = set(self.stack_cells())
+        self.assertLess(
+            len(first), len(folder_keys), "entries exceed one page of slots"
+        )
+        seen = set(first)
         for _ in range(5):
-            seen |= set(self.stack_cells())
             self.page_swipe()
-        wanted = {name for pair in keys for name in (k[-3:] for k in pair)}
+            seen |= set(self.stack_cells())
+        wanted = {f"S{i:02}" for i in range(len(real))}
         self.assertEqual(wanted - seen, set())
 
     def test_a_stacked_app_opens_and_has_its_folder_menu(self):
@@ -1211,10 +1238,11 @@ class LauncherTest(unittest.TestCase):
 
     def pin(self, icon="bitmap"):
         self.request_pin(icon)
-        d.choose("add to home")
-        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        d.choose("add to drawer")
         d.go_home()
-        return d.find(desc=PINNED, within="pager")
+        d.find(desc="Phone", within="dock")
+        self.open_drawer()
+        return d.find(desc=PINNED, within="drawer_grid")
 
     def assert_icon_color(self, cell, rgb):
         """the middle of the cell's icon, which sits above its label, is this color."""
@@ -1241,50 +1269,148 @@ class LauncherTest(unittest.TestCase):
         self.pin()
         d.shell("am", "force-stop", d.PACKAGE)
         d.go_home()
-        self.assert_icon_color(d.find(desc=PINNED, within="pager"), MAGENTA)
+        d.find(desc="Phone", within="dock")
+        self.open_drawer()
+        self.assert_icon_color(d.find(desc=PINNED, within="drawer_grid"), MAGENTA)
 
-    def test_add_to_home_from_an_app_places_a_shortcut_that_opens_it(self):
+    def test_add_to_drawer_from_an_app_installs_a_shortcut_that_can_go_to_home_and_open(
+        self,
+    ):
         self.request_pin()
-        d.choose("add to home")
-        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        d.choose("add to drawer")
         d.wait_resumed(d.TESTPIN)
         d.go_home()
         d.wait_resumed(d.PACKAGE)
+        d.find(desc="Phone", within="dock")
+        d.absent(desc=PINNED, within="pager", timeout=1)
+        self.assertNotIn({"app": PINNED_KEY}, home_items(d.layout_json()))
+        self.open_drawer()
+        self.menu(d.find(desc=PINNED, within="drawer_grid"), "add to home")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        d.back()
         d.tap(d.find(desc=PINNED, within="pager"))
         d.wait_resumed(d.TESTPIN)
 
-    def test_a_declined_add_to_home_places_nothing(self):
+    def test_a_declined_add_to_drawer_installs_nothing(self):
         self.request_pin()
         d.choose("cancel")
         d.wait_resumed(d.TESTPIN)
         d.go_home()
         d.find(desc="Phone", within="dock")
-        d.absent(desc=PINNED, within="pager")
+        self.open_drawer()
+        d.absent(desc=PINNED, within="drawer_grid", timeout=1)
         self.assertNotIn({"app": PINNED_KEY}, home_items(d.layout_json()))
 
-    def test_a_removed_shortcut_stays_gone(self):
-        self.menu(self.pin(), "remove from home")
+    def test_removing_a_shortcut_from_home_keeps_it_in_the_drawer(self):
+        shortcut = self.pin()
+        self.menu(shortcut, "add to home")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        d.back()
+        self.menu(d.find(desc=PINNED, within="pager"), "remove from home")
         d.absent(desc=PINNED, within="pager")
+        self.open_drawer()
+        d.find(desc=PINNED, within="drawer_grid")
+
+    def test_uninstalling_a_shortcut_removes_it_everywhere_and_keeps_it_gone(self):
+        shortcut = self.pin()
+        self.menu(shortcut, "add to home")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        self.menu(d.find(desc=PINNED, within="drawer_grid"), "uninstall")
+        d.absent(desc=PINNED, within="drawer_grid")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} not in home_items(l))
+        d.back()
+        d.absent(desc=PINNED, within="pager", timeout=1)
         d.shell("am", "force-stop", d.PACKAGE)
         d.go_home()
         d.find(desc="Phone", within="dock")
-        time.sleep(1)
-        self.assertNotIn({"app": PINNED_KEY}, home_items(d.layout_json()))
+        self.open_drawer()
+        d.absent(desc=PINNED, within="drawer_grid", timeout=1)
 
-    def test_shortcuts_rename_and_offer_no_uninstall(self):
+    def test_shortcuts_rename_and_uninstall_from_home(self):
         shortcut = self.pin()
-        d.long_press(shortcut)
-        d.find(text="edit icon & name")
-        d.absent(text="uninstall", timeout=1)
-        d.choose("edit icon & name")
+        self.menu(shortcut, "edit icon & name")
         self.rename_in_sheet("page")
-        d.find(desc="page", within="pager")
+        self.menu(d.find(desc="page", within="drawer_grid"), "add to home")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
+        d.back()
+        self.menu(d.find(desc="page", within="pager"), "uninstall")
+        d.absent(desc="page", within="pager")
+        self.open_drawer()
+        d.absent(desc="page", within="drawer_grid", timeout=1)
 
     def test_a_shortcut_leaves_with_its_app(self):
-        self.pin()
+        shortcut = self.pin()
+        self.menu(shortcut, "add to home")
+        d.wait_layout(lambda l: {"app": PINNED_KEY} in home_items(l))
         d.uninstall(d.TESTPIN)
-        d.absent(desc=PINNED, within="pager")
+        d.absent(desc=PINNED, within="drawer_grid")
         d.wait_layout(lambda l: {"app": PINNED_KEY} not in home_items(l))
+
+    def test_missing_apps_in_drawer_folders_are_pruned_on_startup(self):
+        gone = "com.example.gone/com.example.gone.OddActivity"
+        only_gone = "com.example.gone/com.example.gone.EmptyOnly"
+        layout = d.wait_layout(lambda l: any(l["dock"]))
+        layout["pages"][0][0] = {"app": gone}
+        layout["drawer_folders"] = [
+            {"folder": "f1", "name": "tools", "icon": None, "apps": [CLOCK, gone]},
+            {"folder": "f2", "name": "ghost", "icon": None, "apps": [only_gone]},
+        ]
+        layout["next_id"] = 3
+        d.seed_layout(layout)
+        d.find(desc="Phone", within="dock")
+        saved = d.wait_layout(
+            lambda l: (
+                len(l["drawer_folders"]) == 1
+                and l["drawer_folders"][0]["apps"] == [CLOCK]
+            )
+        )
+        self.assertEqual(home_items(saved), [])
+        self.open_drawer()
+        d.absent(desc="ghost", within="drawer_grid", timeout=1)
+        d.tap(d.find(desc="tools", within="drawer_grid"))
+        d.find(desc="Clock", within="folder_card")
+        d.absent(desc="OddActivity", within="folder_card", timeout=1)
+
+    def test_renamed_activity_in_drawer_folder_migrates_without_phantom(self):
+        old_clock = "com.android.deskclock/com.android.deskclock.OldActivityName"
+        layout = d.wait_layout(lambda l: any(l["dock"]))
+        layout["drawer_folders"] = [
+            {"folder": "f1", "name": "tools", "icon": None, "apps": [old_clock]}
+        ]
+        layout["overrides"] = {old_clock: {"label": "timer", "icon": None}}
+        layout["next_id"] = 2
+        d.seed_layout(layout)
+        d.find(desc="Phone", within="dock")
+        saved = d.wait_layout(
+            lambda l: l["drawer_folders"] and l["drawer_folders"][0]["apps"] == [CLOCK]
+        )
+        self.assertEqual(saved["overrides"][CLOCK]["label"], "timer")
+        self.assertNotIn(old_clock, saved["overrides"])
+        self.open_drawer()
+        d.absent(desc="timer", within="drawer_grid", timeout=1)
+        d.tap(d.find(desc="tools", within="drawer_grid"))
+        timer = d.find(desc="timer", within="folder_card")
+        self.assertTrue(self.lit(timer), "migrated app renders its real icon")
+        d.absent(desc="OldActivityName", within="folder_card", timeout=1)
+
+    def test_disabled_app_is_pruned_from_drawer_folder(self):
+        d.install(os.environ.get("BOOSTER_TESTPIN_APK", TESTPIN_APK))
+        self.addCleanup(d.uninstall, d.TESTPIN)
+        d.find(desc="Phone", within="dock")
+        self.open_drawer()
+        self.menu(d.find(desc="Clock", within="drawer_grid"), "add to folder")
+        d.choose("new folder")
+        self.rename_in_sheet("tools")
+        self.menu(
+            d.find(desc="Booster Test Pin", within="drawer_grid"), "add to folder"
+        )
+        d.choose("tools")
+        d.wait_layout(lambda l: len(l["drawer_folders"][0]["apps"]) == 2)
+        d.shell("pm", "disable-user", "--user", "0", d.TESTPIN)
+        d.wait_layout(lambda l: l["drawer_folders"][0]["apps"] == [CLOCK])
+        d.tap(d.find(desc="tools", within="drawer_grid"))
+        d.find(desc="Clock", within="folder_card")
+        d.absent(desc="PinActivity", within="folder_card", timeout=1)
 
     def make_drawer_folder(self, name, label="Calendar"):
         self.open_drawer()

@@ -211,8 +211,14 @@ fun Layout.placedKeys(): Set<String> = (pages.flatten() + dock).flatMap {
     }
 }.toSet()
 
-// every key the layout refers to, wherever it lives
+// every key the layout refers to in slots and folders
 fun Layout.allKeys(): Set<String> = placedKeys() + drawerFolders.flatMap { it.apps }
+
+// every app key referenced anywhere in the layout (slots, folders, drawer order, hidden, overrides)
+fun Layout.appKeys(): Set<String> {
+    val folderIds = drawerFolders.map { it.id }.toSet()
+    return allKeys() + hidden + overrides.keys + drawerOrder.filter { it !in folderIds }
+}
 
 // the drawer's entries in order: the manual arrangement, then anything it does not know yet.
 // `natural` lists every entry the drawer could show, in its sorted order.
@@ -320,13 +326,58 @@ fun Layout.prune(gone: (String) -> Boolean): Layout {
         is FolderLink -> item
         null -> null
     }
+    val folders = drawerFolders.mapNotNull { keep(it) as? Folder }
+    val liveFolders = folders.map { it.id }.toSet()
+    val droppedFolders = drawerFolders.map { it.id }.toSet() - liveFolders
     return copy(
         pages = pages.map { page -> page.map(::keep) },
         dock = dock.map(::keep),
-        drawerFolders = drawerFolders.mapNotNull { keep(it) as? Folder },
+        drawerFolders = folders,
+        drawerOrder = drawerOrder.filter { it !in droppedFolders && (it in liveFolders || !gone(it)) },
         hidden = hidden.filterNot(gone).toSet(),
         overrides = overrides.filterKeys { !gone(it) },
     ).tidy()
+}
+
+// updates app keys whose launcher activity was renamed, keeping slots, folders and overrides intact
+fun Layout.remap(replacements: Map<String, String>): Layout {
+    if (replacements.isEmpty()) return this
+    fun key(k: String) = replacements[k] ?: k
+    fun icon(ref: IconRef?) = ref?.takeIf { it.pack == null }?.let { it.copy(name = key(it.name)) } ?: ref
+    fun item(it: Item?): Item? = when (it) {
+        is AppItem -> AppItem(key(it.key))
+        is Folder -> it.copy(icon = icon(it.icon), apps = it.apps.map(::key).distinct())
+        is FolderLink -> it
+        null -> null
+    }
+    return copy(
+        pages = pages.map { page -> page.map(::item) },
+        dock = dock.map(::item),
+        drawerFolders = drawerFolders.mapNotNull { item(it) as? Folder },
+        drawerOrder = drawerOrder.map(::key).distinct(),
+        hidden = hidden.map(::key).toSet(),
+        overrides = overrides.entries.associate { (k, o) -> key(k) to o.copy(icon = icon(o.icon)) },
+    )
+}
+
+// migrates renamed activities of still-installed packages and prunes keys that no longer exist.
+// `keep` protects keys whose presence cannot be checked right now (e.g. shortcuts without host permission).
+fun Layout.reconcile(
+    liveActivities: Collection<Pair<String, String>>,
+    liveKeys: Set<String>,
+    keep: (String) -> Boolean = { false },
+): Layout {
+    val existing = appKeys()
+    val byPkg = liveActivities.groupBy({ it.first }, { it.second })
+    val deadByPkg = existing.filter { it !in liveKeys && !keep(it) && !isShortcutKey(it) && '/' in it }
+        .groupBy { it.substringBefore('/') }
+    val replacements = buildMap {
+        for ((pkg, dead) in deadByPkg) {
+            val only = byPkg[pkg]?.singleOrNull() ?: continue
+            if (dead.size == 1 && only !in existing) put(dead[0], only)
+        }
+    }
+    return remap(replacements).prune { it !in liveKeys && !keep(it) }
 }
 
 fun Layout.addPage() = copy(pages = pages + listOf(emptyPage(settings.rows)))
