@@ -78,7 +78,7 @@ jobs:
           ver="${GITHUB_REF_NAME#v}"
           make precommit release
           tools="$(mise where android-sdk)/build-tools/36.0.0"
-          apk="app/build/outputs/apk/release/app-release.apk"
+          apk="dist/booster-${GITHUB_REF_NAME}.apk"
           if ! "$tools/aapt2" dump badging "$apk" | grep -q "versionName='$ver'"; then
             echo "apk manifest versionName does not match tag $ver" >&2
             exit 1
@@ -89,8 +89,6 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$certs" | grep -E "Signer #1 certificate (DN|SHA-256)"
-          mkdir -p dist
-          cp "$apk" "dist/booster-${GITHUB_REF_NAME}.apk"
 
       - name: remove keystore
         if: always()
@@ -109,6 +107,8 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: booster-apk
@@ -129,5 +129,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
+            --notes "$(cat .github/release-notes.md)" \
             --verify-tag \
             --generate-notes

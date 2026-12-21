@@ -9,12 +9,24 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/release.yml"
+RELEASE_NOTES = ROOT / ".github/release-notes.md"
 GRADLE = ROOT / "app/build.gradle.kts"
 MAKEFILE = ROOT / "Makefile"
 BUMP_SCRIPT = ROOT / "scripts/bump.py"
 SHA_USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)")
 FULL_SHA = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 BAD_TAG_GLOB = re.compile(r"v\[0-9\]\+")
+CANONICAL_TARGETS = (
+    "build",
+    "lint",
+    "test",
+    "test-e2e",
+    "precommit",
+    "bump",
+    "release",
+    "clean",
+    "clean-intermediates",
+)
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
@@ -82,6 +94,31 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("ruff", install_line)
         self.assertNotIn("gradle", install_line)
 
+    def test_release_notes_template_and_obtainium_publish(self):
+        self.assertTrue(RELEASE_NOTES.is_file(), "missing .github/release-notes.md")
+        notes = RELEASE_NOTES.read_text(encoding="utf-8")
+        self.assertTrue(notes.isascii(), "release-notes.md must be ASCII only")
+        self.assertIn("## install", notes)
+        self.assertIn("## quick start", notes)
+        self.assertIn("Obtainium", notes)
+        self.assertIn("https://github.com/khimaros/booster", notes)
+        self.assertIn("SHA256SUMS", notes)
+        publish_section = self.text.split("\n  publish:", 1)[1]
+        self.assertIn("actions/checkout@", publish_section)
+        self.assertIn('--notes "$(cat .github/release-notes.md)"', publish_section)
+        self.assertIn("--generate-notes", publish_section)
+        self.assertIn("booster-${GITHUB_REF_NAME}.apk", self.text)
+
+    def test_canonical_makefile_targets_and_release_packaging(self):
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        for target in CANONICAL_TARGETS:
+            self.assertRegex(
+                makefile, rf"(?m)^{re.escape(target)}:", f"missing target {target}"
+            )
+        release_block = makefile.split("\nrelease:", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("SHA256SUMS", release_block)
+        self.assertIn("dist/", release_block)
+
     def test_cargo_build_locked_and_remapped(self):
         if "cargo build" in self.text:
             self.assertIn("--locked", self.text)
@@ -111,8 +148,15 @@ class BumpScriptTest(unittest.TestCase):
 
     def test_gradle_has_canonical_version_fields(self):
         text = GRADLE.read_text(encoding="utf-8")
-        self.assertRegex(text, r'(?m)^\s*versionName\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"')
-        self.assertRegex(text, r"(?m)^\s*versionCode\s*=\s*[0-9]+")
+        mn = re.search(
+            r'(?m)^\s*versionName\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+)"', text
+        )
+        mc = re.search(r"(?m)^\s*versionCode\s*=\s*([0-9]+)", text)
+        self.assertIsNotNone(mn)
+        self.assertIsNotNone(mc)
+        major, minor, patch = int(mn.group(1)), int(mn.group(2)), int(mn.group(3))
+        expected_min = (major * 10_000 + minor * 100 + patch) * 10_000
+        self.assertGreaterEqual(int(mc.group(1)), expected_min)
 
     def test_default_minor_bump_and_code_formula(self):
         sample = '    versionCode = 500\n    versionName = "0.5.0"\n'
