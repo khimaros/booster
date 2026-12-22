@@ -13,7 +13,7 @@ most Android launchers bury apps under feeds and rigid themes while making per-i
 - **paged home grid and dock**: 4-column home pages (auto-fit or fixed 3 to 12 rows) with a 3 to 6 slot dock and a page line that appears only while swiping.
 - **plain app drawer**: single grid with bottom search, manual drag order or alphabetical reset, hidden apps that stay searchable, and an optional "folder stacks" paging mode.
 - **folders everywhere**: create folders on home, in the dock, and in the drawer (with linked drawer folders); open folders display as a centered near-square card.
-- **custom icons and names**: override any app or folder from installed ADW / Nova / Go icon packs (including Arcticons) or any other installed app ("System"), layered over one global icon pack.
+- **custom icons and names**: override any app or folder from installed ADW / Nova / Go icon packs (including Arcticons) or any other installed app ("System"), layered over one global icon pack; apps missing from a themed pack automatically fall back to their Android 13+ `<monochrome>` layer tinted to match the pack.
 - **PWA and pinned shortcuts**: "add to home" from browsers installs shortcuts into the drawer where they behave like regular apps (move, rename, re-icon, folder, or uninstall).
 - **uniform gestures and menus**: consistent drag-and-drop (swap, insert, drop into folder, or drop on edit / info / remove targets) with every action also reachable via long press.
 - **dark OLED and dynamic color**: pure black background (system wallpaper opt-in) with Android 12+ Material dynamic accents and a neutral dark fallback.

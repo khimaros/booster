@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- a flat color the suite can recognize on screen -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#00FFFF" />
-    <size android:width="108dp" android:height="108dp" />
-</shape>
+<!-- adaptive icon: flat cyan by default, plus a monochrome layer for android 13+ themed fallback tests -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/fixture_icon_color" />
+    <foreground android:drawable="@drawable/fixture_icon_color" />
+    <monochrome android:drawable="@drawable/fixture_icon_mono" />
+</adaptive-icon>

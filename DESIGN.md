@@ -85,14 +85,25 @@ the real one.
 ## icons
 
 resolution, in order: the item's override, the global pack's appfilter match,
-the app's own icon. folders: override, the global pack's `folder` drawable,
-the built-in folder icon. a folder with a custom icon gets a small badge with
-the default folder icon.
+a themed android 13+ `<monochrome>` fallback when the active pack has a uniform
+palette, then the app's own icon. folders: override, the global pack's `folder`
+drawable, the built-in folder icon. a folder with a custom icon gets a small
+badge with the default folder icon.
+
+`IconPack.theme` samples up to four drawables from the active pack off the main
+thread: if they share one background and one monochrome foreground (such as
+Arcticons Material You, Lawnicons, or transparent monochrome line packs), any
+unmatched app shipping an `AdaptiveIconDrawable` with a `<monochrome>` layer is
+wrapped in an `AdaptiveIconDrawable` tinted (`BlendMode.SRC_IN` via a
+`ConstantState`-preserving `TintedDrawable`) into the pack's exact colors.
+colorful packs return no theme so unmatched apps keep their raw icons.
 
 an `IconRef` from a pack is a stored name, resolved at draw time by `Icons.ref`:
 the selected pack, its own pack, other installed packs, then `matchingApp`. the
 layout is never rewritten, so a pack change or removal loses nothing, and the
-lru key already carries the selected pack.
+lru key carries both the selected pack and the current night mode.
+`LauncherActivity.onConfigurationChanged` refreshes pack resources, invalidates
+cached pack themes and the lru cache, and re-renders when `uiMode` changes.
 
 packs are found by the adw / nova / go intent actions, which arcticons also
 registers. `appfilter.xml` and `drawable.xml` are read from `res/xml` or

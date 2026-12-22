@@ -1639,11 +1639,14 @@ class LauncherTest(unittest.TestCase):
         d.find(desc="Phone", within="dock")
 
     def assert_same_icon(self, first, second):
-        """both cells in the drawer draw the same icon."""
+        """both cells in the drawer draw the same icon (allowing 1-2 LSB gpu AA variance)."""
         self.open_drawer()
         cells = [d.find(desc=label, within="drawer_grid") for label in (first, second)]
         time.sleep(1)
-        self.assertEqual(*[d.icon_pixels(cell) for cell in cells])
+        a, b = (b"".join(d.icon_pixels(cell)) for cell in cells)
+        self.assertEqual(len(a), len(b))
+        worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
+        self.assertLessEqual(worst, 2, f"icons differ by up to {worst} per channel")
 
     def test_an_icon_from_a_missing_pack_uses_the_app_with_that_name(self):
         self.seed_icon_choice(CALENDAR, "clock")
@@ -1652,6 +1655,73 @@ class LauncherTest(unittest.TestCase):
     def test_an_icon_from_a_missing_pack_uses_an_installed_pack_with_that_name(self):
         self.seed_icon_choice(CONTACTS, "tp_clock", icon_pack=d.TESTPACK)
         self.assert_same_icon("Contacts", "Clock")
+
+    def system_color(self, name):
+        """resolves a framework color resource on the emulator to an (r, g, b) tuple."""
+        hex_val = d.shell(
+            "cmd", "overlay", "lookup", "android", f"android:color/{name}"
+        ).strip()
+        self.assertTrue(hex_val.startswith("#") and len(hex_val) == 9, hex_val)
+        return (
+            int(hex_val[3:5], 16),
+            int(hex_val[5:7], 16),
+            int(hex_val[7:9], 16),
+        )
+
+    def test_monochrome_fallback_matches_material_you_icon_pack(self):
+        """apps missing from a themed icon pack tint their android 13+ monochrome layer to match."""
+        prev_night = (
+            "yes"
+            if "yes" in d.shell("cmd", "uimode", "night", check=False).lower()
+            else "no"
+        )
+        self.addCleanup(d.shell, "cmd", "uimode", "night", prev_night, check=False)
+        d.shell("cmd", "uimode", "night", "yes")
+        # pin a magenta bitmap shortcut (no monochrome layer) from testpin (has monochrome layer)
+        self.pin("bitmap")
+        layout = d.wait_layout(lambda l: any(l["dock"]))
+        layout["settings"]["icon_pack"] = d.TESTPACK
+        d.seed_layout(layout)
+        d.find(desc="Phone", within="dock")
+        self.open_drawer()
+        # Booster Test Pin is not in testpack's appfilter; its monochrome layer must take pack_fg and pack_bg (dark)
+        pin_cell = d.find(desc="Booster Test Pin", within="drawer_grid")
+        dark_fg = self.system_color("system_accent1_100")
+        dark_bg = self.system_color("system_accent2_800")
+        self.assert_icon_color(pin_cell, dark_fg)
+        bg_x = pin_cell.center[0] + int(pin_cell.width * 0.24)
+        bg_y = pin_cell.bounds[1] + (pin_cell.bounds[3] - pin_cell.bounds[1]) * 2 // 5
+        seen_bg = d.pixel(bg_x, bg_y)
+        self.assertTrue(
+            all(
+                abs(a - b) < COLOR_SLACK for a, b in zip(seen_bg, dark_bg, strict=True)
+            ),
+            f"monochrome fallback background is {seen_bg}, not {dark_bg}",
+        )
+        # Pinned Page has a plain bitmap icon with no monochrome layer; it must stay magenta
+        self.assert_icon_color(d.find(desc=PINNED, within="drawer_grid"), MAGENTA)
+        # switching to light mode while running updates both pack icons and monochrome fallback
+        d.shell("cmd", "uimode", "night", "no")
+        light_fg = self.system_color("system_accent1_700")
+        light_bg = self.system_color("system_accent1_100")
+        pin_cell = d.find(desc="Booster Test Pin", within="drawer_grid")
+        self.assert_icon_color(pin_cell, light_fg)
+        seen_light_bg = d.pixel(bg_x, bg_y)
+        self.assertTrue(
+            all(
+                abs(a - b) < COLOR_SLACK
+                for a, b in zip(seen_light_bg, light_bg, strict=True)
+            ),
+            f"light monochrome fallback background is {seen_light_bg}, not {light_bg}",
+        )
+        # clearing the global icon pack restores testpin's original cyan icon
+        layout["settings"]["icon_pack"] = None
+        d.seed_layout(layout)
+        d.find(desc="Phone", within="dock")
+        self.open_drawer()
+        self.assert_icon_color(
+            d.find(desc="Booster Test Pin", within="drawer_grid"), CYAN
+        )
 
     def test_import_defaults_picks_an_installed_pack_when_its_own_is_missing(self):
         self.open_settings()

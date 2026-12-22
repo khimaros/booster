@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -62,6 +63,7 @@ class LauncherActivity : Activity() {
         private set
     private var loaded = false
     private var shownWallpaper: Boolean? = null
+    private var shownNight = 0
     private var leftForApp = false
 
     val worker = Executors.newSingleThreadExecutor()
@@ -95,6 +97,7 @@ class LauncherActivity : Activity() {
         goEdgeToEdge()
         val metrics = resources.displayMetrics
         scale = Scale(min(metrics.widthPixels, metrics.heightPixels), metrics.density)
+        shownNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         palette = Palette(this)
         icons = Icons(this)
         store = Store(filesDir)
@@ -126,6 +129,15 @@ class LauncherActivity : Activity() {
                 home.post(::fitRows)
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (night == shownNight) return
+        shownNight = night
+        icons.onConfigChanged()
+        if (loaded) render()
     }
 
     override fun onDestroy() {

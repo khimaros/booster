@@ -16,8 +16,8 @@ android {
         applicationId = "com.khimaros.booster"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7000000
-        versionName = "0.7.0"
+        versionCode = 8000000
+        versionName = "0.8.0"
     }
 
     signingConfigs {
